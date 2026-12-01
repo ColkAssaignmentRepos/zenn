@@ -14,7 +14,7 @@ published: false
 
 みなさんどうも、しろねです。
 
-Goランタイムは、Goは並行処理機構としてGoroutineを提供しており、もちろんGorutineのスケジューリング機能も提供しています。普段Goを書く際にスケジューラーの挙動を意識したコードを書くことは少ないと思いますが、実際にスケジューラーの挙動を読み進めていくと、「かなりおもしろいことをしているな」と感じたので、知見を共有したいと思います。
+Goは並行処理機構としてGoroutineを提供しており、もちろんGoroutineのスケジューリング機能も提供しています。普段Goを書く際にスケジューラーの挙動を意識したコードを書くことは少ないと思いますが、実際にスケジューラーの挙動を読み進めていくと、「かなりおもしろいことをしているな」と感じたので、知見を共有したいと思います。
 
 ## 注意
 
@@ -34,7 +34,7 @@ Goのスケジューラーを読み解いていくうえで、重要となる概
 - P ： Processor
 
 このうち、"P"が少しわかりにくいと思います。Processorと対応していますが、ここでいうProcessorは、**実マシンのCPUのこと$\underline{ではなく}$**、Goランタイム内における、**Goコードの実行権**と考えるのが最も分かりやすいと思います。
-GoランタイムにおいてMachineがGorutineのコードを実行するためには、Processorが必要です。ただし、Goroutineがシステムコール中である、といった場面では、MachineにProcessorが紐づいていないケースもあります。
+GoランタイムにおいてMachineがGoroutineのコードを実行するためには、Processorが必要です。ただし、Goroutineがシステムコール中である、といった場面では、MachineにProcessorが紐づいていないケースもあります。
 
 ## 分散スケジューラー
 
@@ -68,7 +68,7 @@ flowchart LR
   goexit0 --> schedule
 ```
 
-`schedule`は`findRunnable`を呼び出して、実行可能なGoroutineを探します。実行可能なGorutineが見つかった場合は、そのGorutineを利用して`execute`を呼び出します。
+`schedule`は`findRunnable`を呼び出して、実行可能なGoroutineを探します。実行可能なGoroutineが見つかった場合は、そのGoroutineを利用して`execute`を呼び出します。
 `execute`は、渡されたGの状態を`_Grunning`に変更した後、`gogo`を呼び出します。
 `gogo`は、実行コンテキストを設定した後に、実行対象のGに制御を移します。
 Goroutineの処理終了後、`goexit`に入り、`goexit1`が呼び出されます。
@@ -76,7 +76,7 @@ Goroutineの処理終了後、`goexit`に入り、`goexit1`が呼び出されま
 
 ## 戻らないスケジューラー
 
-先程の図を見て、「Gorutineの処理が終わったら、`gogo`の呼び出し元に戻るのでは？」と思われたかも知れません。
+先程の図を見て、「Goroutineの処理が終わったら、`gogo`の呼び出し元に戻るのでは？」と思われたかも知れません。
 そこで、arm64の`gogo`の実装、および、`gogo`が呼び出している`gogo<>`の実装を見てみます。すると、`gogo<>`の実装には、以下のようなものがあることに気づきます。
 
 ```asm:asm_arm64.s
@@ -88,20 +88,20 @@ Goroutineの処理終了後、`goexit`に入り、`goexit1`が呼び出されま
 
 ここでは、`gobuf_lr(R5)`の内容を、`LR`レジスタに設定しているのが分かります。 そして`gobuf_pc(R5)`の内容を`R6`レジスタに入れて、`B`命令により、`R6`レジスタの指すアドレスにジャンプしているのが分かります。`LR`レジスタは、`RET`命令などで呼び出し元へと戻る際のアドレスを格納しているレジスタですが、その値を`gobuf_lr(R5)`の内容に上書きしています。`B`命令は、`LR`レジスタを自動で書き換えないため、Gは処理終了後に設定された`LR`のアドレスへと戻っているわけです。
 
-なお、`gobuf_lr(R5)`に対応する`g.sched.lr`はGorutineが作成された際に`gobufSetGoexit`が呼び出され、その内部で`g.sched.pc`に`abi.FuncPCABI0(goexit)+sys.PCQuantum`が設定されます。
+なお、`gobuf_lr(R5)`に対応する`g.sched.lr`はGoroutineが作成された際に`gobufSetGoexit`が呼び出され、その内部で`g.sched.pc`に`abi.FuncPCABI0(goexit)+sys.PCQuantum`が設定されます。
 その後、`gostartcallfn`が呼び出され、`g.sched.pc`が`g.sched.lr`に設定されます。
 
 ## Goroutineの状態遷移
 
-スケジューラーの動作を詳しく説明していく前に、Gorutineが取りうる状態について、簡単にまとめておきます。
+スケジューラーの動作を詳しく説明していく前に、Goroutineが取りうる状態について、簡単にまとめておきます。
 
 | 状態         | 意味                                                                                 |
 | ------------ | ------------------------------------------------------------------------------------ |
-| `_Gdead`     | 未使用のGorutine。実行を終えたGorutineや、再利用に向けて初期化中のGがこの状態になります。          |
-| `_Grunnable` | 実行可能になり、実行を待っているGorutine。                                                  |
-| `_Grunning`  | Mに割り当てられ、Goコードを実行できる状態のGorutine。                                       |
-| `_Gwaiting`  | チャネルなど、ランタイム内で何らかのイベントを待っているGorutine。                          |
-| `_Gsyscall`  | システムコール中のGorutine。Machineとの関連付けは続き、そのMにPが結び付いたままの場合もあります。 |
+| `_Gdead`     | 未使用のGoroutine。実行を終えたGoroutineや、再利用に向けて初期化中のGがこの状態になります。          |
+| `_Grunnable` | 実行可能になり、実行を待っているGoroutine。                                                  |
+| `_Grunning`  | Mに割り当てられ、Goコードを実行できる状態のGoroutine。                                       |
+| `_Gwaiting`  | チャネルなど、ランタイム内で何らかのイベントを待っているGoroutine。                          |
+| `_Gsyscall`  | システムコール中のGoroutine。Machineとの関連付けは続き、そのMにPが結び付いたままの場合もあります。 |
 
 状態変化を図で表すと、以下のようになります。
 
@@ -109,9 +109,9 @@ Goroutineの処理終了後、`goexit`に入り、`goexit1`が呼び出されま
 
 ## 実行可能なGoroutineの管理
 
-実行可能になったGorutineは、Run Queueに入り、スケジューリングされるのを待機します。Goのスケジューラーには、Processorごとに固有のLocal Run Queueと、スケジューラー全体で利用するGlobal Run Queueの２つのRun Queueが存在します。通常のLocal Run QueueからのGorutine取得では、排他ロックを取得する必要がないため、スケジューラ全体の並行性が向上しています。
+実行可能になったGoroutineは、Run Queueに入り、スケジューリングされるのを待機します。Goのスケジューラーには、Processorごとに固有のLocal Run Queueと、スケジューラー全体で利用するGlobal Run Queueの２つのRun Queueが存在します。通常のLocal Run QueueからのGoroutine取得では、排他ロックを取得する必要がないため、スケジューラ全体の並行性が向上しています。
 
-プログラム中で作成されたGoroutineは、通常、`runqput`を通してProcessorの`runnext`、もしくは Local Run Queueに追加されます。`runnext`にGorutineがすでに入っている場合は、Local Run Queueに押し出されます。Local Run Queueには、256個までのGorutineを保存することができます。ただし、それ以上にGorutineを追加しようとすると、キューの先頭半分の要素と、追加しようとしたGorutine、もしくは、`runnext`から押し出されたGorutineをまとめて、Global Run Queueに移動します。そして、Local Run Queueで仕事を見つけることができなかったMachineは、Global Run Queueを確認し、Gorutineが存在する場合はGlobal Run Queueから、Gorutineを取り出して1つを実行対象とし、複数取得できた場合の残りは、Local Run Queueに追加します。
+プログラム中で作成されたGoroutineは、通常、`runqput`を通してProcessorの`runnext`、もしくは Local Run Queueに追加されます。`runnext`にGoroutineがすでに入っている場合は、Local Run Queueに押し出されます。Local Run Queueには、256個までのGoroutineを保存することができます。ただし、それ以上にGoroutineを追加しようとすると、キューの先頭半分の要素と、追加しようとしたGoroutine、もしくは、`runnext`から押し出されたGoroutineをまとめて、Global Run Queueに移動します。そして、Local Run Queueで仕事を見つけることができなかったMachineは、Global Run Queueを確認し、Goroutineが存在する場合はGlobal Run Queueから、Goroutineを取り出して1つを実行対象とし、複数取得できた場合の残りは、Local Run Queueに追加します。
 
 ## 実行可能なGoroutineの探索
 
@@ -146,7 +146,7 @@ if pp.schedtick%61 == 0 && !sched.runq.empty() {
 
 ### タイマー
 
-期限切れのタイマーが存在する場合は、`findRunnable`によるスケジューリング中にタイマーに紐付けられた処理を実行します。例えば、タイマーが完了するまで待機していたGorutineを、Run Queueに追加する処理などが挙げられます。
+期限切れのタイマーが存在する場合は、`findRunnable`によるスケジューリング中にタイマーに紐付けられた処理を実行します。例えば、タイマーが完了するまで待機していたGoroutineを、Run Queueに追加する処理などが挙げられます。
 
 ### netpoll
 
@@ -155,12 +155,12 @@ if pp.schedtick%61 == 0 && !sched.runq.empty() {
 
 ### Work Stealing
 
-現在のProcessorのLocal Run QueueにGoroutineが存在しなくても、他のProcessorのLocal Run QueueにはGoroutineがある場合があります。その場合`stealWork`は、他のProcessorを確認して、Goroutineを持ってこれないか試します。また、Local Run Queueに入っているGorutine以外にも、`runnext`という特殊な枠に入っているGorutineや、他Processorのタイマーなども確認します。こうすることで、仮に特定のProcessorのLocal Run Queueに大量のGoroutineが入っていたとしても、遊んでいるMachineが発生しないようにされています。
+現在のProcessorのLocal Run QueueにGoroutineが存在しなくても、他のProcessorのLocal Run QueueにはGoroutineがある場合があります。その場合`stealWork`は、他のProcessorを確認して、Goroutineを持ってこれないか試します。また、Local Run Queueに入っているGoroutine以外にも、`runnext`という特殊な枠に入っているGoroutineや、他Processorのタイマーなども確認します。こうすることで、仮に特定のProcessorのLocal Run Queueに大量のGoroutineが入っていたとしても、遊んでいるMachineが発生しないようにされています。
 
 ### GC Mark Worker
 
-GCがマークフェーズの場合、ユーザーコードを実行するGoroutineだけでなく、GCのタスクを実行するGorutineもスケジューリングされます。
-GCによるマークが許可されている場合、他のGorutineをスケジューリングする前に、GCのタスクをスケジューリングできないか確認します。また、他の箇所を一通り確認しても実行可能なGが見つからなかった場合、優先度の低いGCタスクをスケジューリングできないか確認するようになっています。
+GCがマークフェーズの場合、ユーザーコードを実行するGoroutineだけでなく、GCのタスクを実行するGoroutineもスケジューリングされます。
+GCによるマークが許可されている場合、他のGoroutineをスケジューリングする前に、GCのタスクをスケジューリングできないか確認します。また、他の箇所を一通り確認しても実行可能なGが見つからなかった場合、優先度の低いGCタスクをスケジューリングできないか確認するようになっています。
 
 ## Mの管理
 
@@ -199,7 +199,7 @@ sequenceDiagram
   Note over A,B: 投入されたGを探すMが存在せず、<br/>スケジューリングされない
 ```
 
-このように、spinningの解除と、Gorutineの投入が競合すると、**実行可能なGoroutineがあるにもかかわらず、Machineが休止しておりGoroutineがスケジューリングされない**、という状態に陥ります。これを防ぐために、`findRunnable`ではProcessorを解放し、`nmspinning`を減らした後に、再度実行可能なGoroutineが存在しないかを確認しています。ただし、この段階でGoroutineを見つけたとしても、MachineはProcessorを解放しているため、そのままでは実行することができません。そのため、Mはidle P ListからProcessorを取得できないか確かめます。ここでProcessorを取得できた場合は、そのまま実行に移るか、探索を最初から再度やり直します。一方で、Processorが取得できないケースも起こり得ます。その場合は、`runtime.sched.needspinning`フラグを立て、後続のMachineが実行可能なGoroutineがあるにもかかわらず、Machineをparkさせないようにしています。後続の非spinning Machineは`needspinning`を確認し、このフラグが立っている場合は、Processorの解放を行わずにspinning状態へと移行し、実行可能なGoroutineの探索を再度実施します。
+このように、spinningの解除と、Goroutineの投入が競合すると、**実行可能なGoroutineがあるにもかかわらず、Machineが休止しておりGoroutineがスケジューリングされない**、という状態に陥ります。これを防ぐために、`findRunnable`ではProcessorを解放し、`nmspinning`を減らした後に、再度実行可能なGoroutineが存在しないかを確認しています。ただし、この段階でGoroutineを見つけたとしても、MachineはProcessorを解放しているため、そのままでは実行することができません。そのため、Mはidle P ListからProcessorを取得できないか確かめます。ここでProcessorを取得できた場合は、そのまま実行に移るか、探索を最初から再度やり直します。一方で、Processorが取得できないケースも起こり得ます。その場合は、`runtime.sched.needspinning`フラグを立て、後続のMachineが実行可能なGoroutineがあるにもかかわらず、Machineをparkさせないようにしています。後続の非spinning Machineは`needspinning`を確認し、このフラグが立っている場合は、Processorの解放を行わずにspinning状態へと移行し、実行可能なGoroutineの探索を再度実施します。
 
 ## sysmon
 
@@ -225,7 +225,7 @@ Goのスケジューラーにおいて個々のMachineが行うスケジュー�
 
 ## まとめ
 
-普段はGoroutineがどのようにスケジューリングされるかを考えませんが、実際にソースコードを読んでみると、かなり面白いことをしていると感じました。特に、実行コンテキストをいじることで、Goroutine終了後に`goexit`内へと戻るようにしているときは、ソースコードを読んでいるときに思わず声が出てしまいました。一通りGoroutineのスケジューラーを読むことで、Goランタイムの内部構造や、Goroutineの状態遷移など、Goに対する理解度を深めることができ、読んでみてよかったと感じています
+普段はGoroutineがどのようにスケジューリングされるかを考えませんが、実際にソースコードを読んでみると、かなり面白いことをしていると感じました。特に、実行コンテキストをいじることで、Goroutine終了後に`goexit`内へと戻るようにしているときは、ソースコードを読んでいるときに思わず声が出てしまいました。一通りGoroutineのスケジューラーを読むことで、Goランタイムの内部構造や、Goroutineの状態遷移など、Goに対する理解度を深めることができ、読んでみてよかったと感じています。
 ほとんど調査記録のような記事となってしまいましたが、最後まで読んでくださりありがとうございました。
 
 明日は[@SRAUFactory](https://qiita.com/SRAUFactory)さんの **「Qiita連携を外部依存ゼロのGoバイナリに置き換えてサプライチェーン攻撃に備えた」** です。他の参加者の記事は[こちら](https://qiita.com/advent-calendar/2026/go)から読めます。引き続きGo Advent Calendar 2026をお楽しみください。
